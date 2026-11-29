@@ -59,9 +59,9 @@ You can use `/balloon` or `/bl`
 
 `/balloon auto` - Toggle auto continue: cutscene and NPC dialogue advances on its own (off by default). See Auto continue below.
 
-`/balloon auto_speed <chars per second>` - Auto continue reading speed (20 by default). Longer messages stay up longer.
+`/balloon auto_speed <chars per second>` - Auto continue reading speed (10 by default). Longer messages stay up longer.
 
-`/balloon auto_min <seconds>` - Auto continue minimum time a message stays up (2 by default).
+`/balloon auto_min <seconds>` - Auto continue minimum time a message stays up (3 by default).
 
 `/balloon test <name> <lang> <mode>` - Display a test bubble. Lang: "-" (auto), "en" or "ja". Mode: 1 (dialogue), 2 (system).
 

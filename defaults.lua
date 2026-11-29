@@ -15,8 +15,8 @@ defaults.cinematic = true
 defaults.system_messages = true
 defaults.control_fps = true
 defaults.auto_continue = false
-defaults.auto_continue_speed = 20 -- reading speed, characters per second
-defaults.auto_continue_min = 2 -- minimum seconds a message stays up
+defaults.auto_continue_speed = 10 -- reading speed, characters per second
+defaults.auto_continue_min = 3 -- minimum seconds a message stays up
 
 defaults.additional_chat_modes = {
     144
