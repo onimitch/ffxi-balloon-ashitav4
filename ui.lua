@@ -515,6 +515,11 @@ function ui:hidden()
     return self._hidden
 end
 
+-- Whether the current message has finished typing out (always true with text speed 0).
+function ui:text_shown()
+    return self._chars_shown >= self._char_length
+end
+
 function ui:tick(delta_time)
     self:animate_prompt(delta_time)
     self:animate_text_display(self._text_speed * delta_time)
