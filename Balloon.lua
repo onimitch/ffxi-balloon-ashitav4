@@ -328,7 +328,6 @@ balloon.handle_auto_continue = function()
     -- Time's up: report anything still holding it back.
     local waiting = (not ui:text_shown() and 'text still typing')
         or (not balloon.in_event and 'not in an event (player status isn\'t 4, or the target is ignored)')
-        or (balloon.in_menu and 'a dialogue menu is flagged open')
         or (helpers.is_chat_open() and 'chat input is open')
         or (helpers.is_dialog_option_open() and 'a dialogue choice is open')
     if waiting then
@@ -540,7 +539,10 @@ balloon.process_balloon = function(message, mode)
 	balloon.open(timed)
 
     -- Auto continue: a message waiting for the continue button gets advanced once it's been read.
-    if balloon.settings.auto_continue and ends_with_prompt and not balloon.in_menu then
+    -- balloon.in_menu isn't checked: it stays set after a menu choice until the balloon closes (e.g.
+    -- choosing to enter a battlefield before its cutscene), so it would hold up the first line. An
+    -- open dialogue choice is checked in the game itself when the time is up.
+    if balloon.settings.auto_continue and ends_with_prompt then
         local delay = balloon.auto_continue_delay(message)
         balloon.auto_continue_at = os.clock() + delay
         balloon.auto_debug_last = nil
@@ -549,8 +551,7 @@ balloon.process_balloon = function(message, mode)
         balloon.auto_continue_at = nil
         if balloon.settings.auto_continue then
             balloon.auto_debug_last = nil
-            balloon.auto_debug(not ends_with_prompt and ('not started: no prompt code at the end of the line (ends with %s)'):format(parse_codes(balloon.last_text:sub(-4)))
-                or 'not started: a dialogue menu is flagged open')
+            balloon.auto_debug(('not started: no prompt code at the end of the line (ends with %s)'):format(parse_codes(balloon.last_text:sub(-4))))
         end
     end
 
