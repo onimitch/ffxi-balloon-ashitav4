@@ -56,6 +56,8 @@ local balloon = {
     },
     limit_fps_enabled = false,
     limit_fps_restore = 2,
+    auto_continue_at = nil, -- os.clock() time to advance the current prompt message (auto continue)
+    auto_continue_retry = 0.5, -- seconds before trying again when the dialog couldn't be advanced
 }
 
 -- parses a string into char[hex bytecode]
@@ -174,6 +176,7 @@ balloon.close = function()
     balloon.close_timer = 0
     balloon.in_mog_menu = false
     balloon.in_menu = false
+    balloon.auto_continue_at = nil
 end
 
 balloon.handle_player_movement = function(player_entity)
@@ -183,7 +186,9 @@ balloon.handle_player_movement = function(player_entity)
         player_entity.Movement.LocalPosition.Z,
     }
 
-    if not ui:hidden() and balloon.settings.move_close then
+    -- Not during an event: cutscenes move the player's character, which would close the balloon
+    -- mid-dialogue (and drop auto continue). Walking away from an NPC ends the event anyway.
+    if not ui:hidden() and balloon.settings.move_close and not balloon.in_event then
         if balloon.player_pos == nil then
             if balloon.debug_closing then print('Closing from move') end
             balloon.close()
@@ -282,6 +287,65 @@ balloon.handle_button_continue = function(e)
         if helpers.is_game_interface_hidden() and not helpers.is_dialog_option_open() then
             e.blocked = helpers.stepdialog.run()
         end
+    end
+end
+
+-- Auto continue: how long a prompt message stays up before it's advanced. Long enough to read it
+-- at the reading speed, and at least the minimum time.
+balloon.auto_continue_delay = function(message)
+    local text = message:gsub('\\cs%b()', ''):gsub('\\cr', '')
+    local chars = utf8.len(text) or #text
+    local speed = balloon.settings.auto_continue_speed or 0
+    local read_time = speed > 0 and chars / speed or 0
+    return math.max(balloon.settings.auto_continue_min or 0, read_time)
+end
+
+-- Auto continue: once the current prompt message has been up long enough (and has finished typing
+-- out), advance the dialog as if the continue button were pressed. Waits while a dialog choice, a
+-- menu or the chat input is open, and only acts during an event (a cutscene or NPC conversation).
+-- /balloon debug_auto: print what auto continue is doing, each time that changes (not every frame).
+balloon.auto_debug = function(state)
+    if not balloon.debug_auto or state == balloon.auto_debug_last then
+        return
+    end
+    balloon.auto_debug_last = state
+    print(chat.header(addon.name):append(chat.message('Auto continue: ' .. state)))
+end
+
+balloon.handle_auto_continue = function()
+    if balloon.auto_continue_at == nil then
+        return
+    end
+    if not balloon.settings.auto_continue or ui:hidden() or not helpers.stepdialog.available then
+        balloon.auto_debug(not helpers.stepdialog.available and 'stopped: stepdialog pointers not found'
+            or ui:hidden() and 'stopped: balloon closed' or 'stopped: turned off')
+        balloon.auto_continue_at = nil
+        return
+    end
+    if os.clock() < balloon.auto_continue_at then
+        return
+    end
+    -- Time's up: report anything still holding it back.
+    local waiting = (not ui:text_shown() and 'text still typing')
+        or (not balloon.in_event and 'not in an event (player status isn\'t 4, or the target is ignored)')
+        or (helpers.is_chat_open() and 'chat input is open')
+        or (helpers.is_dialog_option_open() and 'a dialogue choice is open')
+    if waiting then
+        balloon.auto_debug('waiting: ' .. waiting)
+        return
+    end
+
+    -- Close first, like the continue button: stepping shows the next message, which reopens the
+    -- balloon (and sets a new auto_continue_at) before stepdialog.run returns.
+    balloon.close()
+    if helpers.stepdialog.run() then
+        balloon.auto_debug('advanced')
+    elseif balloon.auto_continue_at == nil and ui:hidden() then
+        -- The dialog couldn't be advanced yet (e.g. the game is swapping message windows): show the
+        -- message again and try shortly.
+        balloon.auto_debug('step failed, retrying every ' .. balloon.auto_continue_retry .. 's')
+        balloon.open(false)
+        balloon.auto_continue_at = os.clock() + balloon.auto_continue_retry
     end
 end
 
@@ -474,6 +538,23 @@ balloon.process_balloon = function(message, mode)
 	ui:set_message(message:trimex())
 	balloon.open(timed)
 
+    -- Auto continue: a message waiting for the continue button gets advanced once it's been read.
+    -- balloon.in_menu isn't checked: it stays set after a menu choice until the balloon closes (e.g.
+    -- choosing to enter a battlefield before its cutscene), so it would hold up the first line. An
+    -- open dialogue choice is checked in the game itself when the time is up.
+    if balloon.settings.auto_continue and ends_with_prompt then
+        local delay = balloon.auto_continue_delay(message)
+        balloon.auto_continue_at = os.clock() + delay
+        balloon.auto_debug_last = nil
+        balloon.auto_debug(('timer started: %.1fs'):format(delay))
+    else
+        balloon.auto_continue_at = nil
+        if balloon.settings.auto_continue then
+            balloon.auto_debug_last = nil
+            balloon.auto_debug(('not started: no prompt code at the end of the line (ends with %s)'):format(parse_codes(balloon.last_text:sub(-4))))
+        end
+    end
+
 	return result
 end
 
@@ -554,6 +635,10 @@ balloon.print_help = function(isError)
         { '/balloon system', 'Toggle displaying balloon for system messages (e.g Home Point).' },
         { '/balloon cinematic', 'Toggle auto hide of game UI during cutscenes.' },
         { '/balloon fps', 'Toggle fps control during cutscenes to prevent lockups in certain cutscenes.' },
+        { '/balloon auto', 'Toggle auto continue: advance cutscene and NPC dialogue without pressing a button.' },
+        { '/balloon auto_speed <chars per second>', 'Auto continue reading speed: how long a message stays up depends on its length.' },
+        { '/balloon auto_min <seconds>', 'Auto continue minimum time a message stays up.' },
+        { '/balloon debug_auto', 'Toggle chat messages explaining what auto continue is doing (for troubleshooting).' },
         { '/balloon test <name> <lang> <mode>', 'Display a test bubble. Lang: - (auto), en or ja. Mode: 1 (dialogue), 2 (system). "/balloon test" to see the list of available tests.' },
     }
 
@@ -636,20 +721,28 @@ ashita.events.register('command', 'balloon_command_cb', function(e)
     -- Handle: /balloon scale
     -- Handle: /balloon delay
     -- Handle: /balloon speed
-    if (#args >= 2 and args[2]:any('scale', 'delay', 'speed')) then
+    -- Handle: /balloon auto_speed
+    -- Handle: /balloon auto_min
+    if (#args >= 2 and args[2]:any('scale', 'delay', 'speed', 'auto_speed', 'auto_min')) then
         local setting_key_alias = {
             delay = 'no_prompt_close_delay',
-            speed = 'text_speed'
+            speed = 'text_speed',
+            auto_speed = 'auto_continue_speed',
+            auto_min = 'auto_continue_min',
         }
         local setting_names = {
             no_prompt_close_delay = 'Promptless close delay',
             text_speed = 'Text speed',
             scale = 'Scale',
+            auto_continue_speed = 'Auto continue reading speed',
+            auto_continue_min = 'Auto continue minimum time',
         }
         local setting_fmts = {
             no_prompt_close_delay = '%d',
             text_speed = '%d',
             scale = '%.2f',
+            auto_continue_speed = '%d',
+            auto_continue_min = '%.1f',
         }
         local setting_key = setting_key_alias[args[2]] or args[2]
         local setting_name = setting_names[setting_key] or args[2]
@@ -674,6 +767,14 @@ ashita.events.register('command', 'balloon_command_cb', function(e)
         return
     end
 
+    -- Handle: /balloon debug_auto (not saved)
+    if (#args == 2 and args[2] == 'debug_auto') then
+        balloon.debug_auto = not balloon.debug_auto
+        balloon.auto_debug_last = nil
+        print(chat.header(addon.name):append(chat.message('Auto continue debug messages: ')):append(chat.success(balloon.debug_auto and 'on' or 'off')))
+        return
+    end
+
     -- Handle toggle options
     -- Handle: /balloon portrait
     -- Handle: /balloon move_close
@@ -689,14 +790,16 @@ ashita.events.register('command', 'balloon_command_cb', function(e)
         'in_combat',
         'system', 'system_messages',
         'cinematic', 'cinema',
-        'control_fps', 'fps')
+        'control_fps', 'fps',
+        'auto_continue', 'auto')
     ) then
         local setting_key_alias = {
             portrait = 'portraits',
             move_closes = 'move_close',
             cinema = 'cinematic',
             system = 'system_messages',
-            fps = 'control_fps'
+            fps = 'control_fps',
+            auto = 'auto_continue',
         }
         local setting_names = {
             portraits = 'Display portraits',
@@ -706,6 +809,7 @@ ashita.events.register('command', 'balloon_command_cb', function(e)
             system_messages = 'Display for system messages',
             cinematic = 'Cinematic mode',
             control_fps = 'Control fps during cutscenes',
+            auto_continue = 'Auto continue dialogue',
         }
         local setting_key = setting_key_alias[args[2]] or args[2]
         local setting_name = setting_names[setting_key] or args[2]
@@ -890,6 +994,8 @@ ashita.events.register('d3d_present', 'balloon_d3d_present', function()
     balloon.handle_player_movement(player_ent)
     -- Handle cinematics
     balloon.handle_cinematics(player_ent, delta_time)
+    -- Handle auto continue
+    balloon.handle_auto_continue()
 
     if not ui:hidden() then
         if balloon.settings.always_on_top then

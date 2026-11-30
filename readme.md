@@ -57,6 +57,12 @@ You can use `/balloon` or `/bl`
 
 `/balloon fps` - Toggle fps control during cutscenes to prevent lockups in certain cutscenes (on by default).
 
+`/balloon auto` - Toggle auto continue: cutscene and NPC dialogue advances on its own (off by default). See Auto continue below.
+
+`/balloon auto_speed <chars per second>` - Auto continue reading speed (10 by default). Longer messages stay up longer.
+
+`/balloon auto_min <seconds>` - Auto continue minimum time a message stays up (3 by default).
+
 `/balloon test <name> <lang> <mode>` - Display a test bubble. Lang: "-" (auto), "en" or "ja". Mode: 1 (dialogue), 2 (system).
 
 `/balloon test` - List all available tests.
@@ -68,6 +74,12 @@ If the game presents you with options during a cutscene, Balloon will temporaril
 
 Cinematic mode is enabled by default. 
 If you want to turn it off, you can toggle the option using `/balloon cinematic`.
+
+## Auto continue
+
+With `/balloon auto` on, a message that's waiting for you to press a button is advanced automatically once you've had time to read it: its length divided by the reading speed (`/balloon auto_speed`), and never less than the minimum time (`/balloon auto_min`). It waits for the text to finish typing out first.
+
+It pauses while a dialogue choice, a menu or the chat input is open, and you can still press the continue button to move on sooner.
 
 ## Moving balloon
 
